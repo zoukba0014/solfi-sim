@@ -1,4 +1,8 @@
-use crate::constants::{SOLFI_MARKETS, USDC, WSOL};
+use crate::constants::{
+    HUMIDIFI_MARKET_1, HUMIDIFI_MARKET_1_USDC, HUMIDIFI_MARKET_1_WSOL, HUMIDIFI_MARKET_2,
+    HUMIDIFI_MARKET_2_USDC, HUMIDIFI_MARKET_2_WSOL, HUMIDIFI_MARKET_3, HUMIDIFI_MARKET_3_USDC,
+    HUMIDIFI_MARKET_3_WSOL, HUMIDIFI_MARKETS, SOLFI_MARKETS, USDC, WSOL,
+};
 use crate::types::{AccountWithAddress, FetchMetadata};
 use solana_pubkey::Pubkey;
 use solana_rpc_client::nonblocking::rpc_client::RpcClient;
@@ -7,16 +11,20 @@ use spl_associated_token_account::get_associated_token_address;
 
 pub async fn fetch_and_persist_accounts(rpc_url: String) -> eyre::Result<()> {
     let client = RpcClient::new_with_commitment(rpc_url, CommitmentConfig::confirmed());
-    let addresses: Vec<Pubkey> = [WSOL, USDC]
-        .into_iter()
-        .chain(SOLFI_MARKETS.iter().flat_map(|market| {
-            [
-                *market,
-                get_associated_token_address(market, &WSOL),
-                get_associated_token_address(market, &USDC),
-            ]
-        }))
-        .collect();
+    let addresses: Vec<Pubkey> = vec![
+        WSOL,
+        USDC,
+        HUMIDIFI_MARKET_1,
+        HUMIDIFI_MARKET_2,
+        HUMIDIFI_MARKET_3,
+        HUMIDIFI_MARKET_1_WSOL,
+        HUMIDIFI_MARKET_1_USDC,
+        HUMIDIFI_MARKET_2_WSOL,
+        HUMIDIFI_MARKET_2_USDC,
+        HUMIDIFI_MARKET_3_WSOL,
+        HUMIDIFI_MARKET_3_USDC,
+    ];
+    tracing::info!("Total accounts to fetch: {}", addresses.len());
     tracing::info!("Fetching accounts");
     let resp = client
         .get_multiple_accounts_with_commitment(&addresses, CommitmentConfig::processed())

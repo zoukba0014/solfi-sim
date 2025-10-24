@@ -1,5 +1,9 @@
-use crate::constants::{SOLFI_MARKETS, SOLFI_PROGRAM, USDC, WSOL};
-use crate::swap::{SwapDirection, create_swap_ix};
+use crate::constants::{
+    HUMIDIFI_MARKET_1, HUMIDIFI_MARKET_1_USDC, HUMIDIFI_MARKET_1_WSOL, HUMIDIFI_MARKET_3,
+    HUMIDIFI_MARKET_3_USDC, HUMIDIFI_MARKET_3_WSOL, HUMIDIFI_MARKETS, HUMIDIFI_PROGRAM,
+    SOLFI_MARKETS, SOLFI_PROGRAM, USDC, WSOL,
+};
+use crate::swap::{SwapDirection, create_humidifi_swap_ix, create_swap_ix};
 use crate::types::{AccountWithAddress, FetchMetadata};
 use crate::utils::token_balance;
 use csv::WriterBuilder;
@@ -22,6 +26,7 @@ use spl_token::state::{Account as TokenAccount, AccountState};
 use std::io::stdout;
 
 const SOLFI_PROGRAM_PATH: &str = "data/solfi.so";
+const HUMIDIFI_PROGRAM_PATH: &str = "data/humidifi.so";
 const DEFAULT_SWAP_AMOUNT_SOL: f64 = 10.0;
 const DEFAULT_SWAP_AMOUNT_USDC: f64 = 1000.0;
 const SOL_DECIMALS: i32 = 9;
@@ -61,7 +66,7 @@ pub fn simulate(
     for acct in AccountWithAddress::read_all()? {
         svm.set_account(acct.address, acct.account)?;
     }
-    svm.add_program_from_file(SOLFI_PROGRAM, SOLFI_PROGRAM_PATH)?;
+    svm.add_program_from_file(HUMIDIFI_PROGRAM, HUMIDIFI_PROGRAM_PATH)?;
     if let Some(slot) = slot.or(FetchMetadata::read().map(|m| m.slot())) {
         svm.warp_to_slot(slot);
     }
@@ -76,7 +81,7 @@ pub fn simulate(
     };
 
     let amount_in_atomic = (in_amount_ui * 10f64.powi(from_decimals)) as u64;
-    let total_amount_needed = amount_in_atomic * SOLFI_MARKETS.len() as u64;
+    let total_amount_needed = amount_in_atomic * HUMIDIFI_MARKETS.len() as u64;
 
     let fee_lamports = sol_to_lamports(1.0);
     match direction {
@@ -98,65 +103,75 @@ pub fn simulate(
     let mut wtr = WriterBuilder::new().has_headers(false).from_writer(stdout());
     let mut results = vec![];
 
-    for market in SOLFI_MARKETS {
-        let to_ata = get_associated_token_address(&user, to_mint);
-        let balance_before = token_balance(&svm, &to_ata);
+    // for market in HUMIDIFI_MARKETS {
+    let to_ata = get_associated_token_address(&user, to_mint);
+    let balance_before = token_balance(&svm, &to_ata);
 
-        let mut instructions = vec![
-            create_associated_token_account_idempotent(&user, &user, &WSOL, &spl_token::id()),
-            create_associated_token_account_idempotent(&user, &user, &USDC, &spl_token::id()),
-        ];
+    let mut instructions = vec![
+        create_associated_token_account_idempotent(&user, &user, &WSOL, &spl_token::id()),
+        create_associated_token_account_idempotent(&user, &user, &USDC, &spl_token::id()),
+    ];
 
-        if direction == SwapDirection::SolToUsdc {
-            instructions.extend([
-                transfer(&user, &wsol_ata, amount_in_atomic),
-                sync_native(&spl_token::id(), &wsol_ata)?,
-            ]);
+    if direction == SwapDirection::SolToUsdc {
+        instructions.extend([
+            transfer(&user, &wsol_ata, amount_in_atomic),
+            sync_native(&spl_token::id(), &wsol_ata)?,
+        ]);
+    }
+
+    instructions.push(create_humidifi_swap_ix(
+        direction,
+        &HUMIDIFI_MARKET_3,
+        &HUMIDIFI_MARKET_3_WSOL,
+        &HUMIDIFI_MARKET_3_USDC,
+        &user,
+        &WSOL,
+        &USDC,
+        amount_in_atomic,
+    ));
+
+    let tx = Transaction::new_with_payer(&instructions, Some(&user));
+    let signed_tx = Transaction::new(&[&user_keypair], tx.message, svm.latest_blockhash());
+
+    match svm.send_transaction(signed_tx) {
+        Ok(_) => {
+            let balance_after = token_balance(&svm, &to_ata);
+            let out_amount_atomic = balance_after - balance_before;
+            let out_amount_ui = out_amount_atomic as f64 / 10f64.powi(to_decimals);
+            let swap_result = SwapResult {
+                market: HUMIDIFI_MARKET_1.to_string(),
+                in_amount: in_amount_ui,
+                out_amount: Some(out_amount_ui),
+                error: None,
+            };
+            if prn {
+                wtr.serialize(&swap_result)?;
+            }
+            results.push(swap_result);
         }
-
-        instructions.push(create_swap_ix(direction, market, &user, &WSOL, &USDC, amount_in_atomic));
-
-        let tx = Transaction::new_with_payer(&instructions, Some(&user));
-        let signed_tx = Transaction::new(&[&user_keypair], tx.message, svm.latest_blockhash());
-
-        match svm.send_transaction(signed_tx) {
-            Ok(_) => {
-                let balance_after = token_balance(&svm, &to_ata);
-                let out_amount_atomic = balance_after - balance_before;
-                let out_amount_ui = out_amount_atomic as f64 / 10f64.powi(to_decimals);
+        Err(err) => {
+            if !ignore_errors {
                 let swap_result = SwapResult {
-                    market: market.to_string(),
+                    market: HUMIDIFI_MARKET_1.to_string(),
                     in_amount: in_amount_ui,
-                    out_amount: Some(out_amount_ui),
-                    error: None,
+                    out_amount: None,
+                    error: Some(err.err.to_string()),
                 };
                 if prn {
                     wtr.serialize(&swap_result)?;
                 }
                 results.push(swap_result);
             }
-            Err(err) => {
-                if !ignore_errors {
-                    let swap_result = SwapResult {
-                        market: market.to_string(),
-                        in_amount: in_amount_ui,
-                        out_amount: None,
-                        error: Some(err.err.to_string()),
-                    };
-                    if prn {
-                        wtr.serialize(&swap_result)?;
-                    }
-                    results.push(swap_result);
-                }
-            }
         }
-        wtr.flush()?;
     }
+    wtr.flush()?;
+    // }
+    // println!("Results: {:?}", results);
 
     Ok(results)
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Default, Debug)]
 pub struct SwapResult {
     pub market: String,
     pub in_amount: f64,

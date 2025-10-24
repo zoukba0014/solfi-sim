@@ -1,4 +1,4 @@
-use crate::constants::SOLFI_MARKETS;
+use crate::constants::{HUMIDIFI_MARKETS, SOLFI_MARKETS};
 use crate::types::{AccountWithAddress, FetchMetadata};
 use crate::utils::u64_at_offset;
 use solana_pubkey::Pubkey;
@@ -18,7 +18,7 @@ pub fn display_cutoffs() {
     if let Some(metadata) = FetchMetadata::read() {
         println!("== {metadata} ==");
     }
-    for market in SOLFI_MARKETS {
+    for market in HUMIDIFI_MARKETS {
         if let Ok((cutoff, generated)) = mm_metadata(market) {
             println!("{market} cutoff slot={cutoff}, generated slot={generated}");
         }
